@@ -1,343 +1,289 @@
-# Smart Fire, Gas, and Environment Safety Monitoring System Using STM32F103C8T6
+<div align="center">
 
-**A Multi-Sensor Embedded Safety Monitoring Prototype**
+# Smart Fire, Gas & Environment Safety Monitoring System
 
-Department of Electrical and Computer Engineering (ECE), School of Engineering and Physical Sciences (SEPS)
-North South University, Bashundhara, Dhaka-1229, Bangladesh
+**Real-time multi-sensor embedded safety prototype built on STM32F103C8T6 (Blue Pill)**
 
-**Course:** CSE331L — Microprocessor Interfacing & Embedded Systems Lab
-**Section:** 08 (Group 10) | **Semester:** Summer 26
+![MCU](https://img.shields.io/badge/MCU-STM32F103C8T6-03234B?style=flat-square&logo=stmicroelectronics&logoColor=white)
+![Language](https://img.shields.io/badge/Language-C-A8B9CC?style=flat-square&logo=c&logoColor=black)
+![HAL](https://img.shields.io/badge/Framework-STM32%20HAL%20v1.8.7-03234B?style=flat-square)
+![IDE](https://img.shields.io/badge/IDE-STM32CubeIDE-2E7D32?style=flat-square)
+![Display](https://img.shields.io/badge/OLED-SSD1306%20128x64%20I2C-1F2937?style=flat-square)
+![Course](https://img.shields.io/badge/NSU-CSE331L%20%7C%20Summer%2026-0052CC?style=flat-square)
 
----
+*Department of Electrical and Computer Engineering (ECE), School of Engineering and Physical Sciences (SEPS)*  
+*North South University, Bashundhara, Dhaka-1229, Bangladesh*  
+*Course: **CSE331L** — Microprocessor Interfacing & Embedded Systems Lab · Section **08** · Group **10***
 
-## 1. Overview
+[Overview](#overview) · [Architecture](#system-architecture) · [Hardware & BOM](#hardware-bill-of-materials) · [Pinout & Wiring](#pinout--wiring) · [Firmware](#firmware-architecture) · [Build & Flash](#getting-started-build--flash) · [Testing](#verification--testing) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap)
 
-This project is a real-time, multi-sensor embedded safety monitoring system built around the **STM32F103C8T6 (Blue Pill)** microcontroller. Instead of relying on a single detector for a single hazard, the system reads **four sensors at once** — temperature/humidity, distance/presence, flame, and gas/smoke — and fuses them into one combined **SAFE / WARNING** decision, shown live on a 128x64 I2C OLED and signaled instantly through a buzzer and Red/Green status LEDs.
-
-The firmware is written in bare-metal **C using STM32 HAL**, generated and configured with **STM32CubeMX / STM32CubeIDE**.
-
-### 1.1 What the system does
-
-- Continuously measures **temperature & humidity** using a DHT11 sensor.
-- Continuously measures **distance/presence** using an HC-SR04 ultrasonic sensor (obstacle threshold: **50 cm**).
-- Continuously checks for a **direct flame** using a flame sensor module (digital output).
-- Continuously checks for **smoke / flammable gas** using an MQ-2 sensor (digital output).
-- Combines all readings into a single system status, updated **every 500 ms**.
-- Displays live sensor values and alerts on a **0.96" SSD1306 I2C OLED**.
-- Drives a **buzzer** and **Red/Green LEDs** to give an instant audible + visual warning.
+</div>
 
 ---
 
-## 2. Hardware Components (Bill of Materials)
+## Overview
 
-| # | Component | Qty | Purpose | Approx. Cost (Tk.) |
-|---|---|---|---|---|
-| 1 | STM32F103C8T6 (Blue Pill) | 1 | Central microcontroller (GPIO, Timer, I2C) | 250 – 350 |
-| 2 | ST-LINK V2 Programmer | 1 | Flashing and debugging the STM32 | 300 – 450 |
-| 3 | DHT11 Sensor | 1 | Temperature & humidity | 120 – 150 |
-| 4 | HC-SR04 Ultrasonic Sensor | 1 | Distance / presence detection | 90 – 120 |
-| 5 | Flame Sensor Module (digital out) | 1 | Direct flame detection | 60 – 70 |
-| 6 | MQ-2 Gas/Smoke Sensor (digital DO out) | 1 | Smoke & flammable gas detection | 140 – 160 |
-| 7 | 0.96" SSD1306 I2C OLED (128x64) | 1 | Live sensor & status display | 250 – 350 |
-| 8 | Active Buzzer | 1 | Audible alarm | 30 – 50 |
-| 9 | Red LED | 1 | Warning indicator | ~10 |
-| 10 | Green LED | 1 | Safe indicator | ~10 |
-| 11 | 220 Ω Resistor | 2 | Current-limiting for LEDs | ~15 |
-| 12 | Breadboard (830-point) | 1 | Prototyping platform | ~140 |
-| 13 | Jumper Wires | As required | Wiring all modules | ~185 |
+This project implements a low-cost, real-time **multi-sensor safety monitoring system** powered by the **STM32F103C8T6 (Blue Pill)** microcontroller. Rather than relying on a single detector, the firmware continuously polls **four sensors** every **500 ms**—flame, gas/smoke, ultrasonic distance/presence, and temperature/humidity—fusing them into a unified **SAFE / WARNING** state displayed live on a **0.96" SSD1306 I2C OLED** with immediate **audible (buzzer)** and **visual (Red/Green LED)** alerts.
 
-**Estimated Total Project Cost:** Tk. 1,595 – 2,085 (varies by shop and component quality)
+The firmware is developed in **C using the STM32 HAL** library and managed with **STM32CubeMX / STM32CubeIDE**.
 
-> **Note:** The MQ-2 and the flame sensor modules in this build are read on their **digital (DO) output only** — no analog/ADC wiring or voltage divider is required. If your MQ-2 module also breaks out an analog (AO) pin, it is simply left unconnected in this design.
+### Key Features
+
+- **Flame Detection** — Immediate active-LOW digital flame sensing with full-screen OLED evacuation alert.
+- **Gas & Smoke Monitoring** — Digital threshold detection via an MQ-2 module (DO output).
+- **Proximity / Obstacle Sensing** — Non-contact HC-SR04 ultrasonic ranging with a configurable **50 cm** threshold (`OBSTACLE_THRESHOLD`).
+- **Environmental Telemetry** — Live temperature (°C / °F) and relative humidity (%) via single-wire bit-banged DHT11 with checksum validation.
+- **Prioritized Alert Engine** — Deterministic alarm priority (`FIRE` → `GAS LEAK` → `OBSTACLE` → `SAFE`) with blinking-border OLED alerts, active buzzer, and Red/Green status LEDs.
+- **Power-On Self-Test** — 3-second OLED boot screen (`v1.0`) followed by an automated LED check on startup.
 
 ---
 
-## 3. Complete Pin Configuration (STM32F103C8T6 / Blue Pill)
+## System Architecture
 
-This is the **exact pin map used in the firmware** (`Core/Src/main.c`), matching the CubeMX `331.ioc` configuration.
+```mermaid
+flowchart LR
+    subgraph Sensors["Sensor Inputs"]
+        FL["Flame Sensor (DO)"]
+        MQ["MQ-2 Gas Sensor (DO)"]
+        US["HC-SR04 Ultrasonic"]
+        DH["DHT11 Temp & Humidity"]
+    end
 
-| STM32 Pin | Peripheral / Mode | Connected To | Direction | Notes |
-|---|---|---|---|---|
-| **PA8** | GPIO Input, Pull-down | HC-SR04 **ECHO** | Input | Reads echo pulse; timed with TIM1 |
-| **PA9** | GPIO Output (Push-Pull, High speed) | HC-SR04 **TRIG** | Output | Sends 10 µs trigger pulse |
-| **PA10** | GPIO Output (Push-Pull, High speed) | **Buzzer** (+) signal pin | Output | Active HIGH = buzzer ON |
-| **PA11** | GPIO Output (Push-Pull) | **Red LED** anode (via 220 Ω resistor) | Output | Active HIGH = Red ON |
-| **PA12** | GPIO Output (Push-Pull) | **Green LED** anode (via 220 Ω resistor) | Output | Active HIGH = Green ON |
-| **PA13** | SWDIO (SYS) | ST-LINK V2 SWDIO | — | Programming/debug only, do not reuse |
-| **PA14** | SWCLK (SYS) | ST-LINK V2 SWCLK | — | Programming/debug only, do not reuse |
-| **PB0** | GPIO Input, Pull-up | **Flame Sensor** DO (digital out) | Input | Sensor pulls LOW when flame is detected (active-LOW) |
-| **PB1** | GPIO Input, Pull-up | **MQ-2 Gas Sensor** DO (digital out) | Input | Sensor pulls LOW when gas/smoke exceeds its onboard threshold (active-LOW) |
-| **PB6** | I2C1_SCL (Fast mode, 400 kHz) | OLED **SCL** | I2C Clock | Add 4.7 kΩ pull-up if your OLED breakout has none |
-| **PB7** | I2C1_SDA (Fast mode, 400 kHz) | OLED **SDA** | I2C Data | Add 4.7 kΩ pull-up if your OLED breakout has none |
-| **PB9** | GPIO Output→Input (bit-banged, Pull-up, High speed) | **DHT11** Data pin | Bidirectional | Single-wire protocol, idle HIGH |
-| **PD0 (OSC_IN)** | HSE Oscillator In | 8 MHz crystal (on-board, Blue Pill) | — | Already present on the Blue Pill board |
-| **PD1 (OSC_OUT)** | HSE Oscillator Out | 8 MHz crystal (on-board, Blue Pill) | — | Already present on the Blue Pill board |
-| **3V3** | Power | VCC of DHT11, HC-SR04\*, Flame sensor, MQ-2, OLED | Power | See power note below |
-| **5V** | Power (from ST-LINK/USB) | HC-SR04 VCC (recommended) | Power | HC-SR04 is typically a 5 V module |
-| **GND** | Ground | Common ground for all modules | Power | All GND pins must be tied together |
+    subgraph MCU["STM32F103C8T6 (72 MHz)"]
+        CORE["500 ms Control Loop\nGPIO · TIM1 (1 MHz) · I2C1 (400 kHz)"]
+    end
 
-\* Most **HC-SR04** modules are rated for 5 V and work more reliably at 5 V, but the Blue Pill's GPIO pins are **not 5 V-tolerant on all pins** — this firmware uses a **pull-down on the ECHO line (PA8)** and treats the HC-SR04 as a 3.3V-compatible signal. If you power the HC-SR04 from 5V, it is strongly recommended to use a simple resistor divider (e.g., 1 kΩ + 2 kΩ) on the ECHO line before PA8 to bring the 5V echo signal down to a safe ~3.3V for the STM32 input.
+    subgraph Outputs["Alerts & UI"]
+        OLED["SSD1306 OLED (128x64)"]
+        BUZ["Active Buzzer"]
+        LED["Red / Green Status LEDs"]
+    end
 
-### 3.1 LED / Buzzer polarity logic (as implemented)
+    DBG["ST-LINK V2 (SWD)"] -. "PA13 / PA14" .-> CORE
 
-- **fireDetected** = `PB0 reads LOW` (flame sensor active-low)
-- **gasDetected** = `PB1 reads LOW` (MQ-2 DO active-low)
-- **obstacleDetected** = `Distance < 50 cm` measured on HC-SR04
-- If **any** of the above is true → **Red LED ON, Green LED OFF, Buzzer ON** (Warning state)
-- If **none** are true → **Green LED ON, Red LED OFF, Buzzer OFF** (Safe state)
+    FL -- "PB0 (active-LOW)" --> CORE
+    MQ -- "PB1 (active-LOW)" --> CORE
+    US -- "PA8 ECHO / PA9 TRIG" --> CORE
+    DH -- "PB9 (1-Wire)" --> CORE
 
-> In this working firmware, the alarm logic uses **two states (SAFE / WARNING)** with **two LEDs (Red/Green)**, and the OLED screen shows *which* hazard triggered the warning (Fire / Gas / Obstacle) with a full-screen alert and a blinking border. This is a simplified, tested version of the three-tier SAFE/WARNING/CRITICAL concept described in the original project proposal; a third (yellow) LED can be added later on any free GPIO (e.g., PB10, PB12, PB13, PB14, PB15) to fully implement the three-tier scheme.
-
----
-
-## 4. Wiring / Connection Guide (Step-by-Step)
-
-### 4.1 Power rails first
-1. Connect the Blue Pill **3V3** pin to the breadboard's positive rail (for 3.3V devices).
-2. Connect the Blue Pill **GND** pin to the breadboard's negative/ground rail.
-3. If you power the HC-SR04 from 5V, bring a separate 5V rail from the ST-LINK's 5V pin (or a USB 5V source) and **keep grounds common**.
-
-### 4.2 DHT11 (Temperature & Humidity)
-| DHT11 Pin | Connect To |
-|---|---|
-| VCC | 3V3 |
-| GND | GND |
-| DATA (single wire) | **PB9** |
-
-*(If your DHT11 breakout does not already include a pull-up resistor, add a 4.7 kΩ–10 kΩ resistor between DATA and VCC.)*
-
-### 4.3 HC-SR04 (Ultrasonic Distance)
-| HC-SR04 Pin | Connect To |
-|---|---|
-| VCC | 5V (recommended) or 3V3 |
-| GND | GND |
-| TRIG | **PA9** |
-| ECHO | **PA8** (use a voltage divider if VCC = 5V) |
-
-### 4.4 Flame Sensor Module
-| Flame Sensor Pin | Connect To |
-|---|---|
-| VCC | 3V3 |
-| GND | GND |
-| DO (digital out) | **PB0** |
-| AO (analog out) | Not used / leave unconnected |
-
-*Tip: turn the onboard potentiometer on the flame sensor module to adjust detection sensitivity/distance.*
-
-### 4.5 MQ-2 Gas/Smoke Sensor
-| MQ-2 Pin | Connect To |
-|---|---|
-| VCC | 3V3 (or 5V, per your module's spec) |
-| GND | GND |
-| DO (digital out) | **PB1** |
-| AO (analog out) | Not used in this firmware |
-
-*Tip: turn the onboard potentiometer on the MQ-2 module to set the gas concentration threshold at which DO switches. Let the sensor warm up for 1–2 minutes after power-on for stable readings.*
-
-### 4.6 0.96" I2C OLED (SSD1306)
-| OLED Pin | Connect To |
-|---|---|
-| VCC | 3V3 |
-| GND | GND |
-| SCL | **PB6** |
-| SDA | **PB7** |
-
-*I2C address used in firmware: `0x78` (7-bit address `0x3C`, already set in `ssd1306.h`).*
-
-### 4.7 Buzzer
-| Buzzer Pin | Connect To |
-|---|---|
-| + (Signal) | **PA10** |
-| − (GND) | GND |
-
-### 4.8 Red & Green LEDs
-| LED | Connect To |
-|---|---|
-| Red LED Anode | **PA11** → through a 220 Ω resistor |
-| Red LED Cathode | GND |
-| Green LED Anode | **PA12** → through a 220 Ω resistor |
-| Green LED Cathode | GND |
-
-### 4.9 ST-LINK V2 Programmer
-| ST-LINK Pin | Blue Pill Pin |
-|---|---|
-| SWDIO | **PA13** |
-| SWCLK | **PA14** |
-| GND | GND |
-| 3V3 | 3V3 (optional, if powering the board from ST-LINK) |
-
----
-
-## 5. Software / Firmware
-
-### 5.1 Toolchain
-- **IDE:** STM32CubeIDE (project files: `.project`, `.cproject`, `331.ioc`)
-- **HAL Library:** STM32Cube FW_F1 (STM32F1 HAL Driver)
-- **Language:** C
-- **Programmer/Debugger:** ST-LINK V2
-- **Clock:** External 8 MHz crystal (HSE) → PLL → 72 MHz system clock
-
-### 5.2 Project structure
-
+    CORE -- "PB6 SCL / PB7 SDA" --> OLED
+    CORE -- "PA10" --> BUZ
+    CORE -- "PA11 / PA12" --> LED
 ```
-├── 331.ioc                     # STM32CubeMX pin/peripheral configuration
+
+---
+
+## Hardware (Bill of Materials)
+
+| # | Component | Qty | Role | Approx. Cost (Tk.) |
+|:-:|:---|:---:|:---|---:|
+| 1 | STM32F103C8T6 (Blue Pill) | 1 | Main microcontroller (GPIO, TIM1, I2C1) | 250 – 350 |
+| 2 | ST-LINK V2 Programmer | 1 | SWD flashing & debugging | 300 – 450 |
+| 3 | DHT11 Sensor | 1 | Ambient temperature & humidity | 120 – 150 |
+| 4 | HC-SR04 Ultrasonic Sensor | 1 | Distance & obstacle detection | 90 – 120 |
+| 5 | Flame Sensor Module (DO) | 1 | Direct flame detection (digital out) | 60 – 70 |
+| 6 | MQ-2 Gas / Smoke Sensor (DO) | 1 | Smoke & flammable gas detection (digital out) | 140 – 160 |
+| 7 | 0.96" SSD1306 I2C OLED (128×64) | 1 | Live telemetry & alert display | 250 – 350 |
+| 8 | Active Buzzer | 1 | Audible alarm | 30 – 50 |
+| 9 | Red LED | 1 | Warning state indicator | ~10 |
+| 10 | Green LED | 1 | Safe state indicator | ~10 |
+| 11 | 220 Ω Resistor | 2 | Current-limiting resistors for LEDs | ~15 |
+| 12 | Breadboard (830-point) | 1 | Prototyping base | ~140 |
+| 13 | Jumper Wires | As needed | Module interconnections | ~185 |
+
+**Estimated Total Cost:** **Tk. 1,595 – 2,085** *(prices vary by vendor and component grade)*.
+
+> [!NOTE]
+> Both the **MQ-2** and **flame sensor** modules are read via their **digital (`DO`) outputs only**. No ADC wiring is required in this version; leave any `AO` pins unconnected.
+
+---
+
+## Pinout & Wiring
+
+### Master Pin Map (`Core/Src/main.c`)
+
+| STM32 Pin | Mode / Peripheral | Connected To | Direction | Active State / Notes |
+|:---:|:---|:---|:---:|:---|
+| `PA8` | GPIO Input, Pull-down | HC-SR04 `ECHO` | Input | Echo pulse width timed via `TIM1`\* |
+| `PA9` | GPIO Output (PP, High) | HC-SR04 `TRIG` | Output | 10 µs trigger pulse |
+| `PA10` | GPIO Output (PP, High) | Active Buzzer (`+`) | Output | Active-HIGH (`SET` = ON), initialized LOW |
+| `PA11` | GPIO Output (PP, Low) | Red LED Anode (via 220 Ω) | Output | Active-HIGH (`SET` = ON), initialized LOW |
+| `PA12` | GPIO Output (PP, Low) | Green LED Anode (via 220 Ω) | Output | Active-HIGH (`SET` = ON), initialized HIGH |
+| `PA13` | `SYS_JTMS-SWDIO` | ST-LINK V2 `SWDIO` | Bidirectional | Debug/flash — do not repurpose |
+| `PA14` | `SYS_JTCK-SWCLK` | ST-LINK V2 `SWCLK` | Input | Debug/flash — do not repurpose |
+| `PB0` | GPIO Input, Pull-up | Flame Sensor `DO` | Input | Active-LOW (`RESET` = flame detected) |
+| `PB1` | GPIO Input, Pull-up | MQ-2 Gas Sensor `DO` | Input | Active-LOW (`RESET` = gas/smoke detected) |
+| `PB6` | `I2C1_SCL` (400 kHz) | SSD1306 OLED `SCL` | Clock | Fast mode; add 4.7 kΩ pull-up if absent |
+| `PB7` | `I2C1_SDA` (400 kHz) | SSD1306 OLED `SDA` | Data | Fast mode; add 4.7 kΩ pull-up if absent |
+| `PB9` | GPIO Output ↔ Input, Pull-up | DHT11 `DATA` | Bidirectional | Bit-banged single-wire, idle HIGH |
+| `PD0` / `PD1` | `RCC_OSC_IN` / `OUT` | On-board 8 MHz HSE Crystal | — | System clock source via PLL (`72 MHz`) |
+
+\* *Although STM32F103C8T6 `PA8` is used with an internal pull-down here, using a resistor voltage divider (e.g., **1 kΩ + 2 kΩ**) on the `ECHO` line is recommended when powering the HC-SR04 from **5 V** to step the signal down to ~3.3 V.*
+
+> [!WARNING]
+> **`331.ioc` Synchronization Note:** `PB1` (MQ-2 input), the `PA8` pull-down configuration, and `PA10`'s initial `RESET` state were added directly inside `MX_GPIO_Init()` in [`Core/Src/main.c`](Core/Src/main.c) and are not reflected in [`331.ioc`](331.ioc) (where `PA10` defaults to `GPIO_PIN_SET`). If you regenerate code from STM32CubeMX, update those three settings in `331.ioc` first so your changes are not overwritten.
+
+### Power & Module Wiring Checklist
+
+| Module | Connections | Practical Notes |
+|:---|:---|:---|
+| **Power Rails** | `3V3` rail, common `GND`, optional `5V` rail (from ST-LINK/USB) | All module grounds must share a common `GND` rail. |
+| **DHT11** | `VCC → 3V3`, `GND → GND`, `DATA → PB9` | Add a 4.7 kΩ–10 kΩ pull-up resistor between `DATA` and `VCC` if your breakout omits one. |
+| **HC-SR04** | `VCC → 5V` (or `3V3`), `GND → GND`, `TRIG → PA9`, `ECHO → PA8` | Use a 1 kΩ / 2 kΩ divider on `ECHO` if powered at 5 V. |
+| **Flame Sensor** | `VCC → 3V3`, `GND → GND`, `DO → PB0` (`AO` unused) | Adjust sensitivity with the onboard potentiometer. |
+| **MQ-2 Gas Sensor** | `VCC → 3V3` or `5V` (per module), `GND → GND`, `DO → PB1` (`AO` unused) | Allow **1–2 minutes** warm-up after power-on; tune threshold via the onboard potentiometer. |
+| **SSD1306 OLED** | `VCC → 3V3`, `GND → GND`, `SCL → PB6`, `SDA → PB7` | Firmware I2C address: `0x78` (7-bit `0x3C`) in [`Core/Inc/ssd1306.h`](Core/Inc/ssd1306.h). |
+| **Buzzer & LEDs** | Buzzer `+ → PA10` / `− → GND`; Red `PA11 → 220 Ω → GND`; Green `PA12 → 220 Ω → GND` | Respect LED polarity (longer leg = anode). |
+| **ST-LINK V2** | `SWDIO → PA13`, `SWCLK → PA14`, `GND → GND`, `3V3 → 3V3` (optional) | Power from ST-LINK `3V3` only when no conflicting supply is attached. |
+
+---
+
+## Firmware Architecture
+
+### Toolchain & MCU Configuration
+
+| Setting | Value |
+|:---|:---|
+| **IDE / Toolchain** | STM32CubeIDE (GCC) |
+| **CubeMX / Firmware** | STM32CubeMX `6.15.0` · `STM32Cube FW_F1 V1.8.7` |
+| **System Clock** | `72 MHz` (8 MHz HSE crystal × PLL `9`, APB1 `36 MHz`, APB2 `72 MHz`) |
+| **Memory Config** | Stack `0x400` · Heap `0x200` · Linker [`STM32F103C8TX_FLASH.ld`](STM32F103C8TX_FLASH.ld) |
+| **Sampling Loop** | Non-blocking `HAL_GetTick()` check every `500 ms` (`HAL_Delay(10)` idle) |
+
+### Repository Structure
+
+```text
+├── 331.ioc                                  # STM32CubeMX configuration file
 ├── Core/
 │   ├── Inc/
-│   │   ├── main.h
-│   │   ├── ssd1306.h            # OLED driver header (I2C address, fonts config)
-│   │   ├── fonts.h
-│   │   └── stm32f1xx_hal_conf.h
-│   └── Src/
-│       ├── main.c               # All sensor reading + decision logic + display
-│       ├── ssd1306.c             # OLED (SSD1306) driver
-│       ├── fonts.c
-│       └── stm32f1xx_it.c        # Interrupt handlers
-├── Drivers/                     # STM32 HAL + CMSIS drivers (auto-generated)
-├── Debug/                       # Build output (.elf, .hex, .bin, .map)
-└── STM32F103C8TX_FLASH.ld       # Linker script
+│   │   ├── fonts.h                          # Bitmap font declarations (7x10, 11x18)
+│   │   ├── main.h                           # Application header
+│   │   ├── ssd1306.h                        # SSD1306 OLED driver config (I2C addr 0x78)
+│   │   ├── stm32f1xx_hal_conf.h             # HAL module selection
+│   │   └── stm32f1xx_it.h                   # Interrupt header
+│   ├── Src/
+│   │   ├── fonts.c                          # Font glyph data
+│   │   ├── main.c                           # Sensor drivers, alarm logic, OLED UI, HAL init
+│   │   ├── ssd1306.c                        # SSD1306 I2C OLED driver
+│   │   ├── stm32f1xx_hal_msp.c              # Peripheral MSP initialization
+│   │   └── stm32f1xx_it.c                   # Interrupt handlers
+│   └── Startup/
+│       └── startup_stm32f103c8tx.s          # Reset handler & vector table
+├── Drivers/                                 # CMSIS & STM32F1xx HAL drivers
+├── Debug/                                   # Debug build artifacts (.elf, .hex, .bin, .map)
+├── Release/                                 # Release build configuration/artifacts
+├── STM32F103C8TX_FLASH.ld                   # Flash/RAM linker script
+└── Smart_Fire_Gas_Environment_Safety_Monitoring_System_Project_Proposal_.pdf
 ```
 
-### 5.3 Peripherals used
+### Peripherals Used
 
-| Peripheral | Used For |
-|---|---|
-| **GPIO** | All sensor inputs, LED/buzzer outputs, DHT11 bit-banging |
-| **TIM1** (Prescaler = 71, 1 MHz tick) | Microsecond delay generation (`microDelay()`) — used for DHT11 timing and HC-SR04 pulse-width measurement |
-| **I2C1** (Fast mode, 400 kHz) | Communication with the SSD1306 OLED |
-| **SysTick / HAL_GetTick()** | Millisecond timing, 500 ms sensor sampling loop, timeouts |
-| **SWD** | Flashing & debugging via ST-LINK |
+| Peripheral | Configuration | Purpose |
+|:---|:---|:---|
+| `GPIO` | Mixed input/output (Ports A & B) | Digital sensor reads, buzzer/LED drive, DHT11 bit-banging |
+| `TIM1` | Internal clock, Prescaler `71` → **1 MHz (1 µs/tick)**, Period `65535` | `microDelay()` for DHT11 timing & HC-SR04 echo measurement |
+| `I2C1` | Fast Mode (`400 kHz`), 7-bit addressing | Framebuffer transfers to SSD1306 OLED |
+| `SysTick` | 1 ms tick (`HAL_GetTick()`) | 500 ms polling schedule & sensor timeouts |
+| `SWD` | `PA13` / `PA14` | In-circuit flashing & debugging via ST-LINK V2 |
 
-### 5.4 How each sensor is read (as implemented in `main.c`)
+### Sensor Acquisition Details
 
-**Flame Sensor (PB0):**
-```c
-fireDetected = !HAL_GPIO_ReadPin(FLAME_PORT, FLAME_PIN); // active LOW
-```
+- **Flame (`PB0`) & MQ-2 (`PB1`):** Read directly via `HAL_GPIO_ReadPin()` with inverted logic (`!HAL_GPIO_ReadPin(...)`) since both modules output active-LOW on detection.
+- **HC-SR04 (`PA9` TRIG, `PA8` ECHO):** Sends a `10 µs` pulse using `TIM1`, waits up to `10 ms` for rising edge and `60 ms` for falling edge, and computes `Distance (cm) = (Value2 - Value1) * 0.034 / 2`. Flags `obstacleDetected = 1` when `Distance < 50 cm`.
+- **DHT11 (`PB9`):** Drives `LOW` for `20 ms`, `HIGH` for `30 µs`, switches to pull-up input, verifies the sensor response handshake, reads 40 bits (5 bytes: `RHI`, `RHD`, `TCI`, `TCD`, `SUM`), and commits values only if `RHI + RHD + TCI + TCD == SUM`. Temperature is converted to both °C and °F.
 
-**MQ-2 Gas Sensor (PB1):**
-```c
-gasDetected = !HAL_GPIO_ReadPin(GAS_PORT, GAS_PIN); // active LOW
-```
+### Startup & Control Flow
 
-**HC-SR04 Ultrasonic (PA9 = TRIG, PA8 = ECHO):**
-1. Set TRIG HIGH, wait 10 µs (via TIM1), set TRIG LOW.
-2. Wait for ECHO to go HIGH (start of pulse) — timeout 10 ms.
-3. Capture TIM1 counter value (`Value1`).
-4. Wait for ECHO to go LOW (end of pulse) — timeout 60 ms.
-5. Capture TIM1 counter value (`Value2`).
-6. `Distance (cm) = (Value2 - Value1) * 0.034 / 2`
-7. If `Distance < 50 cm` → `obstacleDetected = 1`.
+1. **Initialization:** `HAL_Init()` → `SystemClock_Config()` (72 MHz) → `MX_GPIO_Init()`, `MX_I2C1_Init()`, `MX_TIM1_Init()` → start `TIM1`, drive `DHT11` idle HIGH, initialize SSD1306.
+2. **Boot Screen:** Displays `Smart Fire, / Gas & Env / Monitor / v1.0` for **3 seconds**.
+3. **LED Self-Test:** Red ON (`500 ms`) → both LEDs OFF (`500 ms`) → Green ON.
+4. **Main Loop (every `500 ms`):** `ReadAllSensors()` → `ControlIndicators()` → `UpdateDisplay()`.
 
-**DHT11 (PB9, single-wire, bit-banged):**
-1. Pin reconfigured as output, pulled LOW for 20 ms (start signal), then HIGH for 30 µs, then reconfigured as input.
-2. The DHT11 responds with an 80 µs LOW + 80 µs HIGH acknowledgment pulse.
-3. 5 bytes (40 bits) are read: Humidity Integer, Humidity Decimal, Temperature Integer, Temperature Decimal, Checksum.
-4. Data is validated: `RHI + RHD + TCI + TCD == SUM`; only then is the reading marked valid and used.
+### Alert Priority & Decision Matrix
 
-**OLED (SSD1306, I2C1):**
-- Boot screen shown for 3 seconds on power-up.
-- Normal screen shows: Distance, Temperature (°C), Humidity (%), Temperature (°F), and system status.
-- Full-screen alert layouts (with a blinking border) are shown for **FIRE**, **GAS LEAK**, and **OBSTACLE** conditions, each also showing the live temperature/humidity/distance.
+Alerts are evaluated in strict priority order on the OLED, while **any** active condition asserts the warning outputs:
 
-### 5.5 Main control flow (as implemented)
+| Priority | Condition | Red LED | Green LED | Buzzer | OLED Display |
+|:---:|:---|:---:|:---:|:---:|:---|
+| 1 | `fireDetected` (`PB0 == LOW`) | ON | OFF | ON | `!!! FIRE !!!` / `EVACUATE NOW!` + blinking border\* |
+| 2 | `gasDetected` (`PB1 == LOW`) | ON | OFF | ON | `!! GAS LEAK !!` / `GAS DETECTED` + blinking border\* |
+| 3 | `obstacleDetected` (`Distance < 50 cm`) | ON | OFF | ON | `! OBSTACLE !` / `Dist: <N>cm` + blinking border\* |
+| 4 | None active | OFF | ON | OFF | Live telemetry + `System: SAFE` |
 
-```
-START
- → HAL_Init(), SystemClock_Config() [72 MHz from 8 MHz HSE + PLL]
- → MX_GPIO_Init(), MX_I2C1_Init(), MX_TIM1_Init()
- → Initialize DHT11 pin (output, idle HIGH)
- → Initialize OLED (SSD1306_Init), show boot screen (3 s)
- → LED self-test (Red 0.5s → Green ON)
- LOOP (every 500 ms):
-     ReadAllSensors()        // Flame, Gas, HC-SR04, DHT11
-     ControlIndicators()     // Red/Green LED + Buzzer logic
-     UpdateDisplay()         // Draw OLED screen based on current state
- → HAL_Delay(10) between loop iterations
-END LOOP (runs forever)
-```
+\* *In alert views, live temperature/humidity/distance stay visible at the bottom of the screen, and the 1-pixel border toggles every 5 refresh cycles (~2.5 s).*
 
-### 5.6 Decision logic (as implemented)
+### OLED Screen Layouts
 
-```
-IF fireDetected OR gasDetected OR obstacleDetected:
-     RED LED   = ON
-     GREEN LED = OFF
-     BUZZER    = ON
-     OLED      = Full-screen alert (FIRE / GAS LEAK / OBSTACLE), blinking border
-ELSE:
-     RED LED   = OFF
-     GREEN LED = ON
-     BUZZER    = OFF
-     OLED      = Normal live-data screen, "System: SAFE"
+```text
+  Normal (SAFE) Screen          Alert Screen (e.g. Fire)
+┌──────────────────────┐      ┌──────────────────────┐
+│ Dist: 124cm          │      │     !!! FIRE !!!     │
+│ Temp: 28.0C          │      │    EVACUATE NOW!     │
+│ Hum: 62.0%           │      │                      │
+│ F: 82.4F             │      │ T:28C H:62%          │
+│ System: SAFE         │      │ D:124cm              │
+└──────────────────────┘      └──────────────────────┘
 ```
 
 ---
 
-## 6. Building & Flashing the Firmware
+## Getting Started (Build & Flash)
 
-1. Install **STM32CubeIDE** (free, from ST's website).
-2. Clone this repository:
+1. **Install** [STM32CubeIDE](https://www.st.com/en/development-tools/stm32cubeide.html) (includes GCC ARM toolchain and ST-LINK drivers).
+2. **Clone** this repository:
    ```bash
-   git clone https://github.com/Yousufshishir/Yousufshishir-Smart-Fire-Gas-and-Environment-Safety-Monitoring-System-Using-STM32F103C8T6.git
+   git clone https://github.com/MdRakibul726/Smart-Fire-Gas-and-Environment-Safety-Monitoring-System-Using-STM32F103C8T6.git
    ```
-3. Open **STM32CubeIDE** → `File` → `Open Projects from File System...` → select the cloned folder.
-4. (Optional) Open `331.ioc` in the CubeMX perspective to review or edit pin/peripheral configuration.
-5. Connect the **ST-LINK V2** to the Blue Pill's SWD pins (**PA13 = SWDIO, PA14 = SWCLK, GND, 3V3**).
-6. Click **Build** (hammer icon) to compile the project.
-7. Click **Run/Debug** (or use `Run As → STM32 C/C++ Application`) to flash the `.elf`/`.hex` to the board.
-8. Power-cycle or reset the board — the OLED boot screen should appear within a few seconds.
+3. **Import** into STM32CubeIDE: `File` → `Open Projects from File System...` → select the cloned folder.
+4. **Connect** the ST-LINK V2 programmer to the Blue Pill SWD header (`PA13 = SWDIO`, `PA14 = SWCLK`, `GND`, `3V3`).
+5. **Build** the project using the **Build** button (hammer icon) — generates `.elf` / `.hex` / `.bin` inside `Debug/`.
+6. **Flash** via `Run` → `Run As` → `STM32 C/C++ Application` (or `Debug`).
+7. **Reset / Power-cycle** the board and verify the boot screen and LED self-test.
 
 ---
 
-## 7. Testing the System
+## Verification & Testing
 
-| Test | How | Expected Result |
-|---|---|---|
-| Power-on | Apply power | OLED shows boot screen (3s) → Red LED blinks 0.5s → Green LED ON |
-| Safe state | No hazard present | Green LED ON, Buzzer OFF, OLED shows Distance/Temp/Humidity/Status: SAFE |
-| Flame test | Bring a lit lighter/match near the flame sensor (briefly, safely) | Red LED ON, Buzzer ON, OLED shows "!!! FIRE !!! EVACUATE NOW!" |
-| Gas test | Bring a lighter (unlit, gas released) or alcohol swab near MQ-2 | Red LED ON, Buzzer ON, OLED shows "!! GAS LEAK !! GAS DETECTED" |
-| Obstacle test | Place an object within 50 cm of the HC-SR04 | Red LED ON, Buzzer ON, OLED shows "! OBSTACLE !" with distance |
-| Temp/Humidity | Compare OLED reading with a reference thermometer/hygrometer | Values within DHT11's rated accuracy (±2°C, ±5% RH) |
-
----
-
-## 8. Troubleshooting
-
-| Symptom | Likely Cause | Fix |
-|---|---|---|
-| OLED stays blank | Wrong I2C wiring or address | Check PB6=SCL, PB7=SDA, confirm address `0x78` in `ssd1306.h`, check pull-ups |
-| DHT11 always reads `--` | Wrong data pin, no pull-up, or module needs 2s between reads | Confirm PB9 wiring, add 4.7–10kΩ pull-up, don't read faster than ~1 Hz |
-| HC-SR04 distance always 0 or invalid | ECHO not wired to PA8, or 5V echo damaging the pin | Add echo voltage divider, re-check TRIG=PA9 / ECHO=PA8 |
-| Flame/Gas always triggers | Sensitivity potentiometer set too high | Adjust the onboard potentiometer on the sensor module |
-| Flame/Gas never triggers | Sensitivity too low, or DO wiring reversed | Adjust potentiometer; confirm DO pin, not AO, is wired |
-| Can't flash via ST-LINK | Wrong SWD wiring or driver not installed | Check PA13/PA14/GND/3V3, install ST-LINK USB driver |
+| Test Case | Procedure | Expected Behavior |
+|:---|:---|:---|
+| **Power-on self-test** | Apply power / press reset | OLED boot screen (`v1.0`, 3 s) → Red LED ON (0.5 s) → both OFF (0.5 s) → Green LED ON |
+| **Safe baseline** | Keep all sensors clear | Green LED ON, buzzer OFF, OLED shows live `Dist`, `Temp`, `Hum`, `F`, and `System: SAFE` |
+| **Flame trigger** | Briefly bring a lit flame near sensor (safely) | Red LED ON, buzzer ON, OLED shows `!!! FIRE !!!` / `EVACUATE NOW!` |
+| **Gas trigger** | Expose MQ-2 to unlit lighter gas or alcohol swab | Red LED ON, buzzer ON, OLED shows `!! GAS LEAK !!` / `GAS DETECTED` |
+| **Obstacle trigger** | Place an object `< 50 cm` from HC-SR04 | Red LED ON, buzzer ON, OLED shows `! OBSTACLE !` with live distance |
+| **Env. accuracy** | Compare with a reference thermo-hygrometer | Within DHT11 rated tolerance (`±2 °C`, `±5% RH`) |
 
 ---
 
-## 9. Expected Outcomes
+## Troubleshooting
 
-- Real-time acquisition from all four sensors on the STM32F103C8T6.
-- Live temperature and humidity display via DHT11 on the OLED.
-- Real-time distance measurement and 50 cm presence/obstacle detection via HC-SR04.
-- Direct flame detection and instant fire warning via the flame sensor.
-- Early smoke/gas detection via the MQ-2 digital output.
-- A single fused SAFE/WARNING system status shown continuously on the OLED.
-- Immediate buzzer + LED response on any abnormal condition.
-- A complete, low-cost, working Input → Processing → Output embedded pipeline suitable for basic indoor fire and environmental safety monitoring.
-
----
-
-## 10. Future Improvements
-
-- Add a third (Yellow) LED on a free GPIO pin (e.g., PB10) to fully implement the SAFE / WARNING / CRITICAL three-tier scheme from the original proposal.
-- Add MQ-2 analog (AO) reading via ADC1 for graded gas-concentration levels instead of a single digital threshold.
-- Add data logging or wireless reporting (UART/Bluetooth/Wi-Fi module) for remote monitoring.
-- Add a push-button to silence/acknowledge the buzzer.
-- Add battery power with a voltage regulator for portable operation.
+| Symptom | Likely Cause | Resolution |
+|:---|:---|:---|
+| **OLED stays blank** | Incorrect I2C wiring, missing pull-ups, or address mismatch | Verify `PB6 = SCL`, `PB7 = SDA`, `3V3`/`GND`, and address `0x78` (7-bit `0x3C`) in [`Core/Inc/ssd1306.h`](Core/Inc/ssd1306.h). |
+| **DHT11 reads `--.-`** | Wiring/pull-up issue or polling faster than sensor recovery | Check `PB9` and 4.7 kΩ–10 kΩ pull-up. Note that the loop polls at **500 ms** while DHT11 typically prefers **≥ 1 s** between reads; occasional failed checksums fall back to `--.-`. |
+| **Distance stuck at `---cm` or `0`** | Swapped `TRIG`/`ECHO`, loose wire, or 5 V echo level | Confirm `PA9 = TRIG`, `PA8 = ECHO`, and add a resistor divider if powering HC-SR04 at 5 V. |
+| **Flame/Gas always active** | Potentiometer threshold set too sensitive | Turn the onboard trimmer potentiometer to raise the trigger threshold; let MQ-2 warm up 1–2 min. |
+| **Flame/Gas never triggers** | Threshold too low or `AO` wired instead of `DO` | Adjust potentiometer and verify `DO` (not `AO`) connects to `PB0` / `PB1`. |
+| **ST-LINK cannot connect** | SWD wiring or missing USB driver | Recheck `PA13`/`PA14`/`GND`/`3V3`, hold RESET while connecting if needed, and verify ST-LINK driver installation. |
 
 ---
 
-## 11. License / Academic Note
+## Roadmap
 
-This project was developed as coursework for **CSE331L: Microprocessor Interfacing & Embedded Systems Lab**, North South University, Summer 2026, Section 08, Group 10. It is intended for academic and educational use.
+- [ ] Add a **Yellow warning LED** (e.g., on `PB10`) to realize the full 3-tier `SAFE` / `WARNING` / `CRITICAL` scheme from the proposal.
+- [ ] Read **MQ-2 analog (`AO`)** via `ADC1` for quantitative gas-concentration thresholds (ppm estimation / multi-level alerts).
+- [ ] Add **wireless telemetry or data logging** (UART, Bluetooth, or ESP8266/ESP32 Wi-Fi bridge).
+- [ ] Add a **physical mute / acknowledge button** to silence the buzzer temporarily.
+- [ ] Sync `PB1`, `PA8` pull-down, and `PA10` initial state into `331.ioc` so CubeMX regeneration is clean.
+- [ ] Add **regulated battery power** support for standalone portable deployment.
+
+---
+
+## Documentation & Credits
+
+- **Project Proposal:** [`Smart_Fire_Gas_Environment_Safety_Monitoring_System_Project_Proposal_.pdf`](Smart_Fire_Gas_Environment_Safety_Monitoring_System_Project_Proposal_.pdf)
+- **Firmware Entry Point:** [`Core/Src/main.c`](Core/Src/main.c)
+- **Academic Context:** Developed for **CSE331L — Microprocessor Interfacing & Embedded Systems Lab**, Department of ECE, North South University (**Summer 2026**, Section 08, Group 10), for academic and educational use.
+- **Third-Party Libraries:**
+  - STM32F1xx HAL & CMSIS drivers — STMicroelectronics.
+  - SSD1306 OLED & font driver ([`ssd1306.h`](Core/Inc/ssd1306.h) / [`ssd1306.c`](Core/Src/ssd1306.c)) — originally by Tilen Majerle and modified for STM32F1 by Alexander Lutsai (GPLv3).
