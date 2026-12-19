@@ -25,7 +25,7 @@
 
 /* C++ detection */
 #ifdef __cplusplus
-extern C {
+extern "C" {
 #endif
 
 /**
@@ -225,17 +225,15 @@ void SSD1306_DrawFilledCircle(int16_t x0, int16_t y0, int16_t r, SSD1306_COLOR_t
 
 
 #ifndef ssd1306_I2C_TIMEOUT
-#define ssd1306_I2C_TIMEOUT					20000
+#define ssd1306_I2C_TIMEOUT					100
 #endif
 
 /**
- * @brief  Initializes SSD1306 LCD
+ * @brief  Initializes SSD1306 I2C delay setup
  * @param  None
- * @retval Initialization status:
- *           - 0: LCD was not detected on I2C port
- *           - > 0: LCD initialized OK and ready to use
+ * @retval None
  */
-void ssd1306_I2C_Init();
+void ssd1306_I2C_Init(void);
 
 /**
  * @brief  Writes single byte to slave
@@ -299,6 +297,11 @@ void SSD1306_InvertDisplay (int i);
 // clear the display
 
 void SSD1306_Clear (void);
+
+// turn display panel on/off
+
+void SSD1306_ON(void);
+void SSD1306_OFF(void);
 
 
 /* C++ detection */

@@ -120,8 +120,8 @@ flowchart LR
 
 \* *Although STM32F103C8T6 `PA8` is used with an internal pull-down here, using a resistor voltage divider (e.g., **1 kΩ + 2 kΩ**) on the `ECHO` line is recommended when powering the HC-SR04 from **5 V** to step the signal down to ~3.3 V.*
 
-> [!WARNING]
-> **`331.ioc` Synchronization Note:** `PB1` (MQ-2 input), the `PA8` pull-down configuration, and `PA10`'s initial `RESET` state were added directly inside `MX_GPIO_Init()` in [`Core/Src/main.c`](Core/Src/main.c) and are not reflected in [`331.ioc`](331.ioc) (where `PA10` defaults to `GPIO_PIN_SET`). If you regenerate code from STM32CubeMX, update those three settings in `331.ioc` first so your changes are not overwritten.
+> [!NOTE]
+> **`331.ioc` Synchronized:** `PB1` (MQ-2 input with pull-up), `PA8` pull-down, `PA9` high speed, `PA10`'s initial `RESET` state, `PA12`'s initial `SET` state, and `PB9`'s output parameters are all synced in [`331.ioc`](331.ioc) to match `MX_GPIO_Init()` in [`Core/Src/main.c`](Core/Src/main.c).
 
 ### Power & Module Wiring Checklist
 
@@ -189,8 +189,8 @@ flowchart LR
 ### Sensor Acquisition Details
 
 - **Flame (`PB0`) & MQ-2 (`PB1`):** Read directly via `HAL_GPIO_ReadPin()` with inverted logic (`!HAL_GPIO_ReadPin(...)`) since both modules output active-LOW on detection.
-- **HC-SR04 (`PA9` TRIG, `PA8` ECHO):** Sends a `10 µs` pulse using `TIM1`, waits up to `10 ms` for rising edge and `60 ms` for falling edge, and computes `Distance (cm) = (Value2 - Value1) * 0.034 / 2`. Flags `obstacleDetected = 1` when `Distance < 50 cm`.
-- **DHT11 (`PB9`):** Drives `LOW` for `20 ms`, `HIGH` for `30 µs`, switches to pull-up input, verifies the sensor response handshake, reads 40 bits (5 bytes: `RHI`, `RHD`, `TCI`, `TCD`, `SUM`), and commits values only if `RHI + RHD + TCI + TCD == SUM`. Temperature is converted to both °C and °F.
+- **HC-SR04 (`PA9` TRIG, `PA8` ECHO):** Sends a `10 µs` pulse using `TIM1`, waits up to `10 ms` for the rising edge, resets `TIM1` on the rising edge to prevent 16-bit wrap-around, waits up to `40 ms` for the falling edge (using wrap-safe `HAL_GetTick()` subtraction), computes `Distance (cm) = (echoUs * 34) / 2000`, and validates `1–400 cm`. Flags `obstacleDetected = 1` when `Distance < 50 cm`.
+- **DHT11 (`PB9`):** Polled at `≥ 1.5 s` intervals (`DHT11_READ_INTERVAL_MS`) while keeping the last valid reading between polls. Drives `LOW` for `20 ms`, snaps `HIGH` and switches to pull-up input to avoid bus contention, verifies the handshake and all 40 bits using `TIM1` microsecond timeouts, and commits readings only if the 8-bit checksum `(uint8_t)(RHI + RHD + TCI + TCD) == SUM` passes and bytes are in range (`RHI` in `1..100`, `RHD`/`TCD` in `0..9`, `TCI <= 100`). Temperature is converted to Fahrenheit in exact integer tenths.
 
 ### Startup & Control Flow
 
@@ -205,9 +205,9 @@ Alerts are evaluated in strict priority order on the OLED, while **any** active 
 
 | Priority | Condition | Red LED | Green LED | Buzzer | OLED Display |
 |:---:|:---|:---:|:---:|:---:|:---|
-| 1 | `fireDetected` (`PB0 == LOW`) | ON | OFF | ON | `!!! FIRE !!!` / `EVACUATE NOW!` + blinking border\* |
-| 2 | `gasDetected` (`PB1 == LOW`) | ON | OFF | ON | `!! GAS LEAK !!` / `GAS DETECTED` + blinking border\* |
-| 3 | `obstacleDetected` (`Distance < 50 cm`) | ON | OFF | ON | `! OBSTACLE !` / `Dist: <N>cm` + blinking border\* |
+| 1 | `fireDetected` (`PB0 == LOW`) | ON | OFF | ON | `!! FIRE !!` / `EVACUATE!` (+ `+GAS` if active) + blinking border\* |
+| 2 | `gasDetected` (`PB1 == LOW`) | ON | OFF | ON | `GAS LEAK!` / `DETECTED!` + blinking border\* |
+| 3 | `obstacleDetected` (`Distance < 50 cm`) | ON | OFF | ON | `OBSTACLE!` / `Dist: <N>cm` / `Fire/Gas: OK` + blinking border\* |
 | 4 | None active | OFF | ON | OFF | Live telemetry + `System: SAFE` |
 
 \* *In alert views, live temperature/humidity/distance stay visible at the bottom of the screen, and the 1-pixel border toggles every 5 refresh cycles (~2.5 s).*
@@ -217,8 +217,8 @@ Alerts are evaluated in strict priority order on the OLED, while **any** active 
 ```text
   Normal (SAFE) Screen          Alert Screen (e.g. Fire)
 ┌──────────────────────┐      ┌──────────────────────┐
-│ Dist: 124cm          │      │     !!! FIRE !!!     │
-│ Temp: 28.0C          │      │    EVACUATE NOW!     │
+│ Dist: 124cm          │      │      !! FIRE !!      │
+│ Temp: 28.0C          │      │      EVACUATE!       │
 │ Hum: 62.0%           │      │                      │
 │ F: 82.4F             │      │ T:28C H:62%          │
 │ System: SAFE         │      │ D:124cm              │
@@ -248,9 +248,9 @@ Alerts are evaluated in strict priority order on the OLED, while **any** active 
 |:---|:---|:---|
 | **Power-on self-test** | Apply power / press reset | OLED boot screen (`v1.0`, 3 s) → Red LED ON (0.5 s) → both OFF (0.5 s) → Green LED ON |
 | **Safe baseline** | Keep all sensors clear | Green LED ON, buzzer OFF, OLED shows live `Dist`, `Temp`, `Hum`, `F`, and `System: SAFE` |
-| **Flame trigger** | Briefly bring a lit flame near sensor (safely) | Red LED ON, buzzer ON, OLED shows `!!! FIRE !!!` / `EVACUATE NOW!` |
-| **Gas trigger** | Expose MQ-2 to unlit lighter gas or alcohol swab | Red LED ON, buzzer ON, OLED shows `!! GAS LEAK !!` / `GAS DETECTED` |
-| **Obstacle trigger** | Place an object `< 50 cm` from HC-SR04 | Red LED ON, buzzer ON, OLED shows `! OBSTACLE !` with live distance |
+| **Flame trigger** | Briefly bring a lit flame near sensor (safely) | Red LED ON, buzzer ON, OLED shows `!! FIRE !!` / `EVACUATE!` |
+| **Gas trigger** | Expose MQ-2 to unlit lighter gas or alcohol swab | Red LED ON, buzzer ON, OLED shows `GAS LEAK!` / `DETECTED!` |
+| **Obstacle trigger** | Place an object `< 50 cm` from HC-SR04 | Red LED ON, buzzer ON, OLED shows `OBSTACLE!` with live distance and `Fire/Gas: OK` |
 | **Env. accuracy** | Compare with a reference thermo-hygrometer | Within DHT11 rated tolerance (`±2 °C`, `±5% RH`) |
 
 ---
@@ -260,7 +260,7 @@ Alerts are evaluated in strict priority order on the OLED, while **any** active 
 | Symptom | Likely Cause | Resolution |
 |:---|:---|:---|
 | **OLED stays blank** | Incorrect I2C wiring, missing pull-ups, or address mismatch | Verify `PB6 = SCL`, `PB7 = SDA`, `3V3`/`GND`, and address `0x78` (7-bit `0x3C`) in [`Core/Inc/ssd1306.h`](Core/Inc/ssd1306.h). |
-| **DHT11 reads `--.-`** | Wiring/pull-up issue or polling faster than sensor recovery | Check `PB9` and 4.7 kΩ–10 kΩ pull-up. Note that the loop polls at **500 ms** while DHT11 typically prefers **≥ 1 s** between reads; occasional failed checksums fall back to `--.-`. |
+| **DHT11 reads `--.-`** | Wiring/pull-up issue or bad checksum | Check `PB9` and add a 4.7 kΩ–10 kΩ pull-up resistor if your breakout omits one. Firmware polls DHT11 every **1.5 s** and falls back to `--.-` on timeout, checksum mismatch, or out-of-range bytes. |
 | **Distance stuck at `---cm` or `0`** | Swapped `TRIG`/`ECHO`, loose wire, or 5 V echo level | Confirm `PA9 = TRIG`, `PA8 = ECHO`, and add a resistor divider if powering HC-SR04 at 5 V. |
 | **Flame/Gas always active** | Potentiometer threshold set too sensitive | Turn the onboard trimmer potentiometer to raise the trigger threshold; let MQ-2 warm up 1–2 min. |
 | **Flame/Gas never triggers** | Threshold too low or `AO` wired instead of `DO` | Adjust potentiometer and verify `DO` (not `AO`) connects to `PB0` / `PB1`. |
@@ -274,7 +274,7 @@ Alerts are evaluated in strict priority order on the OLED, while **any** active 
 - [ ] Read **MQ-2 analog (`AO`)** via `ADC1` for quantitative gas-concentration thresholds (ppm estimation / multi-level alerts).
 - [ ] Add **wireless telemetry or data logging** (UART, Bluetooth, or ESP8266/ESP32 Wi-Fi bridge).
 - [ ] Add a **physical mute / acknowledge button** to silence the buzzer temporarily.
-- [ ] Sync `PB1`, `PA8` pull-down, and `PA10` initial state into `331.ioc` so CubeMX regeneration is clean.
+- [x] Sync `PB1`, `PA8` pull-down, and `PA10` initial state into `331.ioc` so CubeMX regeneration is clean.
 - [ ] Add **regulated battery power** support for standalone portable deployment.
 
 ---

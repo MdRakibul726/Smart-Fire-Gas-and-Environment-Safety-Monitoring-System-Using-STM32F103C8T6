@@ -72,7 +72,7 @@ void SSD1306_ScrollRight(uint8_t start_row, uint8_t end_row)
 
 void SSD1306_ScrollLeft(uint8_t start_row, uint8_t end_row)
 {
-  SSD1306_WRITECOMMAND (SSD1306_LEFT_HORIZONTAL_SCROLL);  // send 0x26
+  SSD1306_WRITECOMMAND (SSD1306_LEFT_HORIZONTAL_SCROLL);  // send 0x27
   SSD1306_WRITECOMMAND (0x00);  // send dummy
   SSD1306_WRITECOMMAND(start_row);  // start page address
   SSD1306_WRITECOMMAND(0X00);  // time interval 5 frames
@@ -167,15 +167,13 @@ uint8_t SSD1306_Init(void) {
 	ssd1306_I2C_Init();
 
 	/* Check if LCD connected to I2C */
-	if (HAL_I2C_IsDeviceReady(&hi2c1, SSD1306_I2C_ADDR, 1, 20000) != HAL_OK) {
+	if (HAL_I2C_IsDeviceReady(&hi2c1, SSD1306_I2C_ADDR, 1, ssd1306_I2C_TIMEOUT) != HAL_OK) {
 		/* Return false */
 		return 0;
 	}
 
-	/* A little delay */
-	uint32_t p = 2500;
-	while(p>0)
-		p--;
+	/* Allow panel power rails to settle */
+	HAL_Delay(1);
 
 	/* Init LCD */
 	SSD1306_WRITECOMMAND(0xAE); //display off
@@ -290,10 +288,15 @@ char SSD1306_Putc(char ch, FontDef_t* Font, SSD1306_COLOR_t color) {
 
 	/* Check available space in LCD */
 	if (
-		SSD1306_WIDTH <= (SSD1306.CurrentX + Font->FontWidth) ||
-		SSD1306_HEIGHT <= (SSD1306.CurrentY + Font->FontHeight)
+		SSD1306_WIDTH < (SSD1306.CurrentX + Font->FontWidth) ||
+		SSD1306_HEIGHT < (SSD1306.CurrentY + Font->FontHeight)
 	) {
 		/* Error */
+		return 0;
+	}
+
+	/* Guard against non-printable characters outside font table (ASCII 32..126) */
+	if ((unsigned char)ch < 32 || (unsigned char)ch > 126) {
 		return 0;
 	}
 
@@ -430,10 +433,10 @@ void SSD1306_DrawRectangle(uint16_t x, uint16_t y, uint16_t w, uint16_t h, SSD13
 
 	/* Check width and height */
 	if ((x + w) >= SSD1306_WIDTH) {
-		w = SSD1306_WIDTH - x;
+		w = SSD1306_WIDTH - x - 1;
 	}
 	if ((y + h) >= SSD1306_HEIGHT) {
-		h = SSD1306_HEIGHT - y;
+		h = SSD1306_HEIGHT - y - 1;
 	}
 
 	/* Draw 4 lines */
@@ -457,10 +460,10 @@ void SSD1306_DrawFilledRectangle(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
 
 	/* Check width and height */
 	if ((x + w) >= SSD1306_WIDTH) {
-		w = SSD1306_WIDTH - x;
+		w = SSD1306_WIDTH - x - 1;
 	}
 	if ((y + h) >= SSD1306_HEIGHT) {
-		h = SSD1306_HEIGHT - y;
+		h = SSD1306_HEIGHT - y - 1;
 	}
 
 	/* Draw lines */
@@ -627,25 +630,18 @@ void SSD1306_OFF(void) {
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-void ssd1306_I2C_Init() {
-	//MX_I2C1_Init();
-	uint32_t p = 250000;
-	while(p>0)
-		p--;
-	//HAL_I2C_DeInit(&hi2c1);
-	//p = 250000;
-	//while(p>0)
-	//	p--;
-	//MX_I2C1_Init();
+void ssd1306_I2C_Init(void) {
+	HAL_Delay(10);
 }
 
 void ssd1306_I2C_WriteMulti(uint8_t address, uint8_t reg, uint8_t* data, uint16_t count) {
-uint8_t dt[256];
-dt[0] = reg;
-uint8_t i;
-for(i = 0; i < count; i++)
-dt[i+1] = data[i];
-HAL_I2C_Master_Transmit(&hi2c1, address, dt, count+1, 10);
+	uint8_t dt[256];
+	if (count == 0 || count > (sizeof(dt) - 1U)) {
+		return;
+	}
+	dt[0] = reg;
+	memcpy(&dt[1], data, count);
+	HAL_I2C_Master_Transmit(&hi2c1, address, dt, count + 1U, 10);
 }
 
 

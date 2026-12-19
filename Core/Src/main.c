@@ -73,9 +73,12 @@ TIM_HandleTypeDef htim1;
 #define GREEN_LED_PORT GPIOA
 
 #define OBSTACLE_THRESHOLD 50  // 50cm threshold for obstacle detection
+#define DHT11_READ_INTERVAL_MS 1500U  // DHT11 requires >= 1s between reads
+#define HCSR04_ECHO_START_TIMEOUT_MS 10U
+#define HCSR04_ECHO_END_TIMEOUT_MS 40U
+#define HCSR04_MAX_DISTANCE_CM 400U
 
 uint32_t pMillis;
-uint32_t cMillis;
 uint32_t Value1 = 0;
 uint32_t Value2 = 0;
 uint16_t Distance = 0;
@@ -95,6 +98,7 @@ uint8_t gasDetected = 0;
 char strCopy[32];
 
 // Display control
+uint8_t oledReady = 0;
 uint8_t bootScreenShown = 0;
 uint32_t displayCounter = 0;
 /* USER CODE END PV */
@@ -106,12 +110,14 @@ static void MX_I2C1_Init(void);
 static void MX_TIM1_Init(void);
 /* USER CODE BEGIN PFP */
 void microDelay(uint16_t delay);
+static uint8_t DHT11_WaitState(GPIO_PinState state, uint16_t timeout_us);
 uint8_t DHT11_Start(void);
-uint8_t DHT11_Read(void);
+static uint8_t DHT11_ReadByte(uint8_t *out);
 void ReadAllSensors(void);
 void UpdateDisplay(void);
 void ShowBootScreen(void);
 void ControlIndicators(void);
+static void DrawAlertBorder(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -122,9 +128,19 @@ void microDelay(uint16_t delay)
     while (__HAL_TIM_GET_COUNTER(&htim1) < delay);
 }
 
+static uint8_t DHT11_WaitState(GPIO_PinState state, uint16_t timeout_us)
+{
+    __HAL_TIM_SET_COUNTER(&htim1, 0);
+    while (HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN) == state) {
+        if (__HAL_TIM_GET_COUNTER(&htim1) >= timeout_us) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 uint8_t DHT11_Start(void)
 {
-    uint8_t Response = 0;
     GPIO_InitTypeDef GPIO_InitStructPrivate = {0};
 
     GPIO_InitStructPrivate.Pin = DHT11_PIN;
@@ -135,49 +151,55 @@ uint8_t DHT11_Start(void)
 
     HAL_GPIO_WritePin(DHT11_PORT, DHT11_PIN, GPIO_PIN_RESET);
     HAL_Delay(20);
+    /* Drive high briefly to charge line capacitance, then release to pull-up input */
     HAL_GPIO_WritePin(DHT11_PORT, DHT11_PIN, GPIO_PIN_SET);
-    microDelay(30);
 
     GPIO_InitStructPrivate.Mode = GPIO_MODE_INPUT;
     GPIO_InitStructPrivate.Pull = GPIO_PULLUP;
     GPIO_InitStructPrivate.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(DHT11_PORT, &GPIO_InitStructPrivate);
 
-    uint32_t timeout = HAL_GetTick() + 2;
-    while (HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN) && (HAL_GetTick() < timeout));
+    /* Brief settle before waiting for DHT11's 80us LOW + 80us HIGH handshake */
+    microDelay(10);
 
-    if (!HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN)) {
-        timeout = HAL_GetTick() + 2;
-        while (!HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN) && (HAL_GetTick() < timeout));
-        if (HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN)) {
-            timeout = HAL_GetTick() + 2;
-            while (HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN) && (HAL_GetTick() < timeout));
-            if (!HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN))
-                Response = 1;
-        }
+    if (!DHT11_WaitState(GPIO_PIN_SET, 100)) {
+        return 0;
     }
-    return Response;
+    if (!DHT11_WaitState(GPIO_PIN_RESET, 120)) {
+        return 0;
+    }
+    if (!DHT11_WaitState(GPIO_PIN_SET, 120)) {
+        return 0;
+    }
+    return 1;
 }
 
-uint8_t DHT11_Read(void)
+static uint8_t DHT11_ReadByte(uint8_t *out)
 {
-    uint8_t a, b = 0;
-    for (a = 0; a < 8; a++) {
-        uint32_t timeout = HAL_GetTick() + 2;
-        while (!HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN) && (HAL_GetTick() < timeout));
+    uint8_t b = 0;
+    for (uint8_t a = 0; a < 8; a++) {
+        /* Wait for the 50us LOW preamble to end */
+        if (!DHT11_WaitState(GPIO_PIN_RESET, 100)) {
+            return 0;
+        }
+        /* Sample ~40us after rising edge: '0' is ~26-28us, '1' is ~70us */
         microDelay(40);
-        if (HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN))
-            b |= (1 << (7 - a));
-        else
-            b &= ~(1 << (7 - a));
-        timeout = HAL_GetTick() + 2;
-        while (HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN) && (HAL_GetTick() < timeout));
+        if (HAL_GPIO_ReadPin(DHT11_PORT, DHT11_PIN) == GPIO_PIN_SET) {
+            b |= (uint8_t)(1U << (7U - a));
+            if (!DHT11_WaitState(GPIO_PIN_SET, 100)) {
+                return 0;
+            }
+        }
     }
-    return b;
+    *out = b;
+    return 1;
 }
 
 void ReadAllSensors(void)
 {
+    static uint32_t lastDhtReadTime = 0;
+    static uint8_t dhtFirstRead = 1;
+
     // ===== FLAME SENSOR =====
     fireDetected = !HAL_GPIO_ReadPin(FLAME_PORT, FLAME_PIN);
 
@@ -194,16 +216,19 @@ void ReadAllSensors(void)
     HAL_GPIO_WritePin(TRIG_PORT, TRIG_PIN, GPIO_PIN_RESET);
 
     pMillis = HAL_GetTick();
-    while (!(HAL_GPIO_ReadPin(ECHO_PORT, ECHO_PIN)) && (pMillis + 10 > HAL_GetTick()));
+    while (!HAL_GPIO_ReadPin(ECHO_PORT, ECHO_PIN) && ((HAL_GetTick() - pMillis) < HCSR04_ECHO_START_TIMEOUT_MS));
 
     if (HAL_GPIO_ReadPin(ECHO_PORT, ECHO_PIN)) {
-        Value1 = __HAL_TIM_GET_COUNTER(&htim1);
+        /* Reset TIM1 on rising edge so echo pulse cannot wrap across 65535 */
+        __HAL_TIM_SET_COUNTER(&htim1, 0);
+        Value1 = 0;
         pMillis = HAL_GetTick();
-        while ((HAL_GPIO_ReadPin(ECHO_PORT, ECHO_PIN)) && (pMillis + 60 > HAL_GetTick()));
+        while (HAL_GPIO_ReadPin(ECHO_PORT, ECHO_PIN) && ((HAL_GetTick() - pMillis) < HCSR04_ECHO_END_TIMEOUT_MS));
         if (!HAL_GPIO_ReadPin(ECHO_PORT, ECHO_PIN)) {
             Value2 = __HAL_TIM_GET_COUNTER(&htim1);
-            if (Value2 > Value1) {
-                Distance = (Value2 - Value1) * 0.034 / 2;
+            uint16_t dist = (uint16_t)((Value2 * 34U) / 2000U);
+            if (dist >= 1U && dist <= HCSR04_MAX_DISTANCE_CM) {
+                Distance = dist;
                 DistanceValid = 1;
                 if (Distance < OBSTACLE_THRESHOLD) {
                     obstacleDetected = 1;
@@ -212,21 +237,38 @@ void ReadAllSensors(void)
         }
     }
 
-    // ===== DHT11 =====
-    DHT11_Valid = 0;
-    if (DHT11_Start()) {
-        RHI = DHT11_Read();
-        RHD = DHT11_Read();
-        TCI = DHT11_Read();
-        TCD = DHT11_Read();
-        SUM = DHT11_Read();
-        if ((RHI + RHD + TCI + TCD) == SUM) {
-            tCelsius = (float)TCI + (float)(TCD / 10.0);
-            tFahrenheit = tCelsius * 9.0 / 5.0 + 32.0;
-            RH = (float)RHI + (float)(RHD / 10.0);
-            TFI = (uint8_t)tFahrenheit;
-            TFD = (uint8_t)((tFahrenheit - TFI) * 10);
-            DHT11_Valid = 1;
+    // ===== DHT11 (polled at >= 1.5s interval per sensor recovery spec) =====
+    uint32_t now = HAL_GetTick();
+    if (dhtFirstRead || (now - lastDhtReadTime >= DHT11_READ_INTERVAL_MS)) {
+        dhtFirstRead = 0;
+        lastDhtReadTime = now;
+        DHT11_Valid = 0;
+
+        uint8_t rhi = 0, rhd = 0, tci = 0, tcd = 0, sum = 0;
+        if (DHT11_Start() &&
+            DHT11_ReadByte(&rhi) &&
+            DHT11_ReadByte(&rhd) &&
+            DHT11_ReadByte(&tci) &&
+            DHT11_ReadByte(&tcd) &&
+            DHT11_ReadByte(&sum)) {
+            uint8_t expected = (uint8_t)(rhi + rhd + tci + tcd);
+            /* Validate 8-bit checksum and reject all-zero / out-of-range frames */
+            if (expected == sum && rhi > 0U && rhi <= 100U && rhd < 10U && tci <= 100U && tcd < 10U) {
+                RHI = rhi;
+                RHD = rhd;
+                TCI = tci;
+                TCD = tcd;
+                SUM = sum;
+
+                uint32_t tempTenthsC = (uint32_t)TCI * 10U + (uint32_t)TCD;
+                uint32_t tempTenthsF = (tempTenthsC * 9U + 2U) / 5U + 320U;
+                TFI = (uint8_t)(tempTenthsF / 10U);
+                TFD = (uint8_t)(tempTenthsF % 10U);
+                tCelsius = (float)tempTenthsC / 10.0f;
+                tFahrenheit = (float)tempTenthsF / 10.0f;
+                RH = (float)RHI + (float)RHD / 10.0f;
+                DHT11_Valid = 1;
+            }
         }
     }
 }
@@ -250,9 +292,16 @@ void ControlIndicators(void)
     }
 }
 
+static void DrawAlertBorder(void)
+{
+    if ((displayCounter / 5) % 2 == 0) {
+        SSD1306_DrawRectangle(0, 0, SSD1306_WIDTH - 1, SSD1306_HEIGHT - 1, SSD1306_COLOR_WHITE);
+    }
+}
+
 void ShowBootScreen(void)
 {
-    SSD1306_Clear();
+    SSD1306_Fill(SSD1306_COLOR_BLACK);
 
     // Using smaller font (Font_7x10) for boot screen
     SSD1306_GotoXY(5, 5);
@@ -273,162 +322,123 @@ void ShowBootScreen(void)
 
 void UpdateDisplay(void)
 {
-    SSD1306_Clear();
+    SSD1306_Fill(SSD1306_COLOR_BLACK);
     displayCounter++;
 
     if (fireDetected) {
-        // ===== FULL SCREEN FIRE ALERT =====
-        SSD1306_GotoXY(5, 0);
-        SSD1306_Puts("!!! FIRE !!!", &Font_11x18, 1);
-        SSD1306_GotoXY(5, 20);
-        SSD1306_Puts("EVACUATE NOW!", &Font_11x18, 1);
+        // ===== FULL SCREEN FIRE ALERT (max 11 chars with Font_11x18) =====
+        SSD1306_GotoXY(9, 2);
+        SSD1306_Puts("!! FIRE !!", &Font_11x18, 1);
+        SSD1306_GotoXY(14, 22);
+        SSD1306_Puts("EVACUATE!", &Font_11x18, 1);
 
         // Show sensor values
-        SSD1306_GotoXY(0, 42);
+        SSD1306_GotoXY(3, 42);
         if (DHT11_Valid)
-            sprintf(strCopy, "T:%dC H:%d%%", TCI, RHI);
+            snprintf(strCopy, sizeof(strCopy), "T:%dC H:%d%%", TCI, RHI);
         else
-            sprintf(strCopy, "T:--C H:--%%");
+            snprintf(strCopy, sizeof(strCopy), "T:--C H:--%%");
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
-        SSD1306_GotoXY(0, 52);
+        SSD1306_GotoXY(3, 52);
         if (DistanceValid)
-            sprintf(strCopy, "D:%dcm", Distance);
+            snprintf(strCopy, sizeof(strCopy), "D:%dcm%s", Distance, gasDetected ? " +GAS" : "");
         else
-            sprintf(strCopy, "D:---cm");
+            snprintf(strCopy, sizeof(strCopy), "D:---cm%s", gasDetected ? " +GAS" : "");
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
-        // Blinking border
-        if ((displayCounter / 5) % 2 == 0) {
-            for (int i = 0; i < 128; i++) {
-                SSD1306_DrawPixel(i, 0, 1);
-                SSD1306_DrawPixel(i, 63, 1);
-            }
-            for (int i = 0; i < 64; i++) {
-                SSD1306_DrawPixel(0, i, 1);
-                SSD1306_DrawPixel(127, i, 1);
-            }
-        }
+        DrawAlertBorder();
 
     } else if (gasDetected) {
-        // ===== FULL SCREEN GAS ALERT =====
-        SSD1306_GotoXY(5, 0);
-        SSD1306_Puts("!! GAS LEAK !!", &Font_11x18, 1);
-        SSD1306_GotoXY(5, 20);
-        SSD1306_Puts("GAS DETECTED", &Font_11x18, 1);
+        // ===== FULL SCREEN GAS ALERT (max 11 chars with Font_11x18) =====
+        SSD1306_GotoXY(14, 2);
+        SSD1306_Puts("GAS LEAK!", &Font_11x18, 1);
+        SSD1306_GotoXY(14, 22);
+        SSD1306_Puts("DETECTED!", &Font_11x18, 1);
 
-        SSD1306_GotoXY(0, 42);
+        SSD1306_GotoXY(3, 42);
         if (DHT11_Valid)
-            sprintf(strCopy, "T:%dC H:%d%%", TCI, RHI);
+            snprintf(strCopy, sizeof(strCopy), "T:%dC H:%d%%", TCI, RHI);
         else
-            sprintf(strCopy, "T:--C H:--%%");
+            snprintf(strCopy, sizeof(strCopy), "T:--C H:--%%");
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
-        SSD1306_GotoXY(0, 52);
+        SSD1306_GotoXY(3, 52);
         if (DistanceValid)
-            sprintf(strCopy, "D:%dcm", Distance);
+            snprintf(strCopy, sizeof(strCopy), "D:%dcm", Distance);
         else
-            sprintf(strCopy, "D:---cm");
+            snprintf(strCopy, sizeof(strCopy), "D:---cm");
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
-        if ((displayCounter / 5) % 2 == 0) {
-            for (int i = 0; i < 128; i++) {
-                SSD1306_DrawPixel(i, 0, 1);
-                SSD1306_DrawPixel(i, 63, 1);
-            }
-            for (int i = 0; i < 64; i++) {
-                SSD1306_DrawPixel(0, i, 1);
-                SSD1306_DrawPixel(127, i, 1);
-            }
-        }
+        DrawAlertBorder();
 
     } else if (obstacleDetected) {
-        // ===== OBSTACLE ALERT - FIXED TEXT OVERFLOW =====
-        SSD1306_GotoXY(0, 0);
-        SSD1306_Puts("! OBSTACLE !", &Font_11x18, 1);
+        // ===== OBSTACLE ALERT (max 11 chars with Font_11x18) =====
+        SSD1306_GotoXY(14, 2);
+        SSD1306_Puts("OBSTACLE!", &Font_11x18, 1);
 
         // Distance on next line with proper spacing
-        SSD1306_GotoXY(0, 22);
         if (DistanceValid) {
-            sprintf(strCopy, "Dist: %dcm", Distance);
+            SSD1306_GotoXY(9, 22);
+            snprintf(strCopy, sizeof(strCopy), "Dist: %dcm", Distance);
             SSD1306_Puts(strCopy, &Font_11x18, 1);
         } else {
+            SSD1306_GotoXY(3, 22);
             SSD1306_Puts("Dist: ---cm", &Font_11x18, 1);
         }
 
         // Show other sensor values at bottom
-        SSD1306_GotoXY(0, 44);
+        SSD1306_GotoXY(3, 42);
         if (DHT11_Valid) {
-            sprintf(strCopy, "T:%dC H:%d%%", TCI, RHI);
+            snprintf(strCopy, sizeof(strCopy), "T:%dC H:%d%%", TCI, RHI);
         } else {
-            sprintf(strCopy, "T:--C H:--%%");
+            snprintf(strCopy, sizeof(strCopy), "T:--C H:--%%");
         }
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
-        SSD1306_GotoXY(0, 54);
-        if (fireDetected)
-            SSD1306_Puts("FIRE!", &Font_7x10, 1);
-        else if (gasDetected)
-            SSD1306_Puts("GAS!", &Font_7x10, 1);
-        else
-            SSD1306_Puts("System: SAFE", &Font_7x10, 1);
+        SSD1306_GotoXY(3, 52);
+        SSD1306_Puts("Fire/Gas: OK", &Font_7x10, 1);
 
-        // Blinking border
-        if ((displayCounter / 5) % 2 == 0) {
-            for (int i = 0; i < 128; i++) {
-                SSD1306_DrawPixel(i, 0, 1);
-                SSD1306_DrawPixel(i, 63, 1);
-            }
-            for (int i = 0; i < 64; i++) {
-                SSD1306_DrawPixel(0, i, 1);
-                SSD1306_DrawPixel(127, i, 1);
-            }
-        }
+        DrawAlertBorder();
 
     } else {
         // ===== NORMAL DISPLAY =====
         // Line 1: Distance
         SSD1306_GotoXY(0, 0);
         if (DistanceValid) {
-            sprintf(strCopy, "Dist: %3dcm", Distance);
+            snprintf(strCopy, sizeof(strCopy), "Dist: %3dcm", Distance);
         } else {
-            sprintf(strCopy, "Dist: ---cm");
+            snprintf(strCopy, sizeof(strCopy), "Dist: ---cm");
         }
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
         // Line 2: Temperature
         SSD1306_GotoXY(0, 12);
         if (DHT11_Valid)
-            sprintf(strCopy, "Temp: %2d.%dC", TCI, TCD);
+            snprintf(strCopy, sizeof(strCopy), "Temp: %2d.%dC", TCI, TCD);
         else
-            sprintf(strCopy, "Temp: --.-C");
+            snprintf(strCopy, sizeof(strCopy), "Temp: --.-C");
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
         // Line 3: Humidity
         SSD1306_GotoXY(0, 24);
         if (DHT11_Valid)
-            sprintf(strCopy, "Hum: %2d.%d%%", RHI, RHD);
+            snprintf(strCopy, sizeof(strCopy), "Hum: %2d.%d%%", RHI, RHD);
         else
-            sprintf(strCopy, "Hum: --.-%%");
+            snprintf(strCopy, sizeof(strCopy), "Hum: --.-%%");
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
         // Line 4: Fahrenheit
         SSD1306_GotoXY(0, 36);
         if (DHT11_Valid)
-            sprintf(strCopy, "F: %d.%dF", TFI, TFD);
+            snprintf(strCopy, sizeof(strCopy), "F: %d.%dF", TFI, TFD);
         else
-            sprintf(strCopy, "Status: Normal");
+            snprintf(strCopy, sizeof(strCopy), "F: --.-F");
         SSD1306_Puts(strCopy, &Font_7x10, 1);
 
-        // Line 5: Fire / Gas Status
+        // Line 5: Overall Status
         SSD1306_GotoXY(0, 48);
-        if (fireDetected) {
-            SSD1306_Puts("> FIRE DETECTED <", &Font_7x10, 1);
-        } else if (gasDetected) {
-            SSD1306_Puts("> GAS DETECTED <", &Font_7x10, 1);
-        } else {
-            SSD1306_Puts("System: SAFE", &Font_7x10, 1);
-        }
+        SSD1306_Puts("System: SAFE", &Font_7x10, 1);
     }
 
     SSD1306_UpdateScreen();
@@ -482,19 +492,19 @@ int main(void)
     HAL_GPIO_Init(DHT11_PORT, &GPIO_InitStruct);
     HAL_GPIO_WritePin(DHT11_PORT, DHT11_PIN, GPIO_PIN_SET);
 
-    // Initialize OLED
-    SSD1306_Init();
-    SSD1306_Clear();
-    SSD1306_UpdateScreen();
+    // Initialize OLED (SSD1306_Init clears and flushes the screen when detected)
+    oledReady = SSD1306_Init();
 
-    // Show boot screen
-    ShowBootScreen();
+    // Show boot screen if OLED responded
+    if (oledReady) {
+        ShowBootScreen();
+    }
 
-    // LED Test
+    // LED Test: Red ON (500ms) -> Both OFF (500ms) -> Green ON
     HAL_GPIO_WritePin(RED_LED_PORT, RED_LED_PIN, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(GREEN_LED_PORT, GREEN_LED_PIN, GPIO_PIN_RESET);
     HAL_Delay(500);
     HAL_GPIO_WritePin(RED_LED_PORT, RED_LED_PIN, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(GREEN_LED_PORT, GREEN_LED_PIN, GPIO_PIN_RESET);
     HAL_Delay(500);
     HAL_GPIO_WritePin(GREEN_LED_PORT, GREEN_LED_PIN, GPIO_PIN_SET);
   /* USER CODE END 2 */
@@ -514,8 +524,13 @@ int main(void)
             // Control indicators (LEDs, Buzzer)
             ControlIndicators();
 
-            // Update display
-            UpdateDisplay();
+            // Retry OLED init if absent at boot, then update display
+            if (!oledReady) {
+                oledReady = SSD1306_Init();
+            }
+            if (oledReady) {
+                UpdateDisplay();
+            }
         }
 
         HAL_Delay(10);
